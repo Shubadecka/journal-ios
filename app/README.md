@@ -32,7 +32,7 @@ The purpose of this app is to make handling your personal history easy. Take pic
   - group into albums
 - Optimization
   - opening the app for the first time is really slow (loading things into ram?)
-  - Add tests
+  - Add tests (DONE)
 
 
 Alright, I want to build a EntryView screen that the user can go into when they clock on a specific entry.   
@@ -42,7 +42,6 @@ Alright, I want to build a EntryView screen that the user can go into when they 
 
 
 - photo adjustments in the app (DONE)
-- remove all traces of FastVLM app (DONE)
 - fix image crop (DONE)
 - delete dialogue on pages and entries is off-centered (DONE)
 - 'x' button on transcribe verification page is squished in the corner (DONE)
