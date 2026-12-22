@@ -1,6 +1,4 @@
-# Journal-iOS: On-device journal transcription and search
-
-**Still a work in progress**
+# Journal: On-device handwritten journal transcription and search
 
 An iOS/macOS app that turns photos of handwritten journal pages into searchable
 text. Photograph or import one or more pages, and Apple's on-device model
@@ -14,16 +12,12 @@ system language model, with image understanding for page photos and guided
 generation for structured segmentation. Nothing to download: the model ships
 with the OS.
 
-<p align="center">
-<img src="docs/acc_vs_latency_qwen-2.png" alt="Accuracy vs latency figure." width="400"/>
-</p>
-
 ## How it works
 
 1. **Capture** — photograph one or more journal pages, or import them from
    Photos. Each batch is queued and transcribed in the background while a
    banner shows progress.
-2. **Transcribe** — the on-device VLM reads each page verbatim; unreadable
+2. **Transcribe** — the on-device model reads each page verbatim; unreadable
    words are marked `[illegible]`.
 3. **Segment** — a second text-only model pass splits the transcription into
    individual entries and assigns each a date (dates may be inferred from the
@@ -32,13 +26,15 @@ with the OS.
    SwiftData store.
 5. **Search** — browse entries newest-first and full-text search past entries;
    entries with inferred dates are marked with a red border for review.
+6. **Pages** — browse captured pages, view a page full-screen with pinch zoom,
+   and re-transcribe a page after editing.
 
 ## Status
 
 The journal flow is implemented end-to-end on Apple Intelligence: multi-page
 capture/import, on-device transcription and segmentation via Foundation Models,
-a serial transcription queue with progress banner, and browse/search over saved
-entries. Remaining work: a page view with re-transcription and polish — see
+a serial transcription queue with progress banner, browse/search over saved
+entries, page browsing, and re-transcription. Polish remains — see
 [`docs/plan.md`](docs/plan.md) for step status and [`AGENTS.md`](AGENTS.md)
 for the codebase structure.
 
@@ -57,46 +53,15 @@ Silicon) with Xcode to build it.
 ### Build and run
 
 ```bash
-open app/FastVLM.xcodeproj
+open app/Journal.xcodeproj
 ```
 
-Select the `FastVLM App` target and a destination (iOS device, or My Mac on
+Select the `Journal` target and a destination (iOS device, or My Mac on
 macOS 27+), set your development team under Signing & Capabilities, then `⌘R`.
 No model download is needed — the engine is part of the OS.
-
-### Python inference / training (optional)
-
-The `llava` Python package and `predict.py` are retained from the upstream fork
-for training, evaluation, and PyTorch inference.
-
-```bash
-conda create -n fastvlm python=3.10
-conda activate fastvlm
-pip install -e .
-
-python predict.py --model-path /path/to/checkpoint-dir \
-                  --image-file /path/to/image.png \
-                  --prompt "Describe the image."
-```
-
-PyTorch checkpoints: `bash get_models.sh` (downloads to `checkpoints/`).
-Export to Apple Silicon format: see [`model_export/`](model_export/).
-
-## Citation
-Forked from **[FastVLM](https://github.com/apple/ml-fastvlm)** based on the following paper:
-```
-@InProceedings{fastvlm2025,
-  author = {Pavan Kumar Anasosalu Vasu, Fartash Faghri, Chun-Liang Li, Cem Koc, Nate True, Albert Antony, Gokul Santhanam, James Gabriel, Peter Grasch, Oncel Tuzel, Hadi Pouransari},
-  title = {FastVLM: Efficient Vision Encoding for Vision Language Models},
-  booktitle = {Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
-  month = {June},
-  year = {2025},
-}
-```
 
 ## Acknowledgements
 Our codebase is built using multiple opensource contributions, please see [ACKNOWLEDGEMENTS](ACKNOWLEDGEMENTS) for more details.
 
 ## License
-Please check out the repository [LICENSE](LICENSE) before using the provided code and
-[LICENSE_MODEL](LICENSE_MODEL) for the released models.
+Please check out the repository [LICENSE](LICENSE) before using the provided code.

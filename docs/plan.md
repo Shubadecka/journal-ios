@@ -171,20 +171,27 @@ descriptions in `TranscriptionService.swift`; the schema is derived from them,
 so malformed-model-output bugs (fence stripping, bracket slicing) cannot occur
 — the model is constrained to the shape at generation time. `date` comes back
 as `YYYY-MM-DD` or an empty string; `parseDate` maps anything unparseable to
-`nil`, and `inferDates` fills missing dates (first entry falls back to the
-page date, later entries to previous date + 1 day) and sets
-`needsReview == true` for inferred ones.
+`nil` and parses detected dates as noon in the user's calendar — journal
+dates are date-only, and UTC midnight displayed locally reads a day early.
+`inferDates` fills missing dates (first entry falls back to the page date,
+later entries to previous date + 1 calendar day), strips a date line the
+model copied into the entry text, and sets `needsReview == true` for
+inferred dates and for detected dates more than 90 days from the page date
+(likely misreads — the page keeps the user's fallback date instead).
 
 ### The prompts
 
-Both prompts live in `app/FastVLM App/prompts.txt` so you can edit them
-without touching code. The file has two `=== … ===` sections:
-**TRANSCRIPTION PROMPT** (sent with the image) and **ENTRY SEGMENTATION
-PROMPT** (sent with the transcription text injected at `{transcription}`).
+Prompts live in `app/Journal/prompts.txt` so you can edit them without
+touching code. The file has three `=== … ===` sections: **TRANSCRIPTION
+PROMPT** (sent with the image), **TRANSCRIPTION REVIEW PROMPT** (optional
+second pass that re-reads the draft against the photo; on by default,
+toggled in Settings) and **ENTRY SEGMENTATION PROMPT** (sent with the
+transcription text injected at `{transcription}`).
 Because guided generation enforces the output shape, the segmentation prompt
 carries semantics only: how to split entries, that a date line heads the text
-below it, `YYYY-MM-DD` formatting, empty string for undated entries, and
-1-indexed sequential `orderInPage`.
+below it and the entry text excludes the date line itself, `YYYY-MM-DD`
+formatting, empty string for undated entries, and 1-indexed sequential
+`orderInPage`.
 
 > **Gotcha that surfaced in testing:** the model initially paired each date
 > with the *preceding* paragraph. The rule "a date line belongs to ALL text
@@ -577,7 +584,10 @@ each is independently testable.
   flagged entry's date clears the flag. Search for a word in the
   transcription to confirm search works.
 
-### Step 7: PageView + re-transcription
+### Step 7: PageView + re-transcription — DONE (2026-11)
+
+Shipped as `PageView.swift`, `PageDetailView` Re-transcribe, and
+`TranscriptionQueue.retranscribe` (see the Key files reference table).
 
 - Add `transcriptionError: String?` to `JournalPage` (optional property —
   SwiftData lightweight-migrates it, no DB wipe needed).

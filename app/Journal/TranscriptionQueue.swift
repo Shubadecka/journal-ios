@@ -3,7 +3,7 @@ import CoreImage
 import SwiftData
 
 enum JobPhase: Equatable {
-    case queued, transcribing, segmenting
+    case queued, transcribing, reviewing, segmenting
     case done
     case failed(String)
 }
@@ -107,7 +107,13 @@ class TranscriptionQueue {
                 }
 
                 setPhase(.transcribing, for: id)
-                let transcription = try await TranscriptionService.transcribePage(image)
+                var transcription = try await TranscriptionService.transcribePage(
+                    image, dateHint: fallbackDate)
+                if Self.reviewPassEnabled {
+                    setPhase(.reviewing, for: id)
+                    transcription = try await TranscriptionService.reviewTranscription(
+                        image, draft: transcription, dateHint: fallbackDate)
+                }
 
                 setPhase(.segmenting, for: id)
                 let entries = try await TranscriptionService.segmentPageTranscription(
@@ -154,6 +160,12 @@ class TranscriptionQueue {
             }
         }
     }
+    // Review pass toggle — on by default, flipped in SettingsView. Stored
+    // directly in UserDefaults via @AppStorage.
+    private static var reviewPassEnabled: Bool {
+        UserDefaults.standard.object(forKey: "transcriptionReviewPass") as? Bool ?? true
+    }
+
 
     private func setPhase(_ phase: JobPhase, for id: UUID) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
@@ -162,7 +174,7 @@ class TranscriptionQueue {
 }
 
 extension TranscriptionJob {
-    var isActive: Bool { switch phase { case .transcribing, .segmenting: true; default: false } }
+    var isActive: Bool { switch phase { case .transcribing, .reviewing, .segmenting: true; default: false } }
 
     var isDone: Bool { switch phase { case .done: true; default: false } }
 

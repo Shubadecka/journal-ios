@@ -3,6 +3,7 @@ import SwiftData
 import FoundationModels
 
 struct SettingsView: View {
+    @AppStorage("transcriptionReviewPass") private var reviewPass = true
     @Query private var pages: [JournalPage]
     @Query private var entries: [JournalEntry]
 
@@ -24,6 +25,10 @@ struct SettingsView: View {
                         .foregroundStyle(engineAvailable ? Color.secondary : Color.red)
                 }
                 Text("All transcription runs on-device; nothing leaves your device.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Toggle("Review pass", isOn: $reviewPass)
+                Text("Runs a second Apple Intelligence pass that checks the draft transcription against the photo. Slower, more accurate.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

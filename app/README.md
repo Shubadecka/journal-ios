@@ -6,16 +6,16 @@ The purpose of this app is to make handling your personal history easy. Take pic
   - clickable entries with edit features within the entry view (DONE)
   - 'View Page' button pulling up the page image for easy reference (DONE)
   - entry view links to the page view, and vice versa (DONE)
-  - updated red boxes so the user knows what they mean and they look good (label saying 'needs review'?)
+  - updated red boxes so the user knows what they mean and they look good (label saying 'needs review'?) (DONE)
   - Highlight entries with the same date or a date out of order from the rest of the page for review
 - Entries Page
   - Filter options (so that we can show the page filtered to just entries from one Page) (DONE)
   - Better search functionality (better placement, smarter search, filters) (DONE)
 - Transcription Flow
-  - improve transcription (sometimes adds \\n and gets the date wrong)
+  - improve transcription (sometimes adds \\n and gets the date wrong) (IN PROGRESS)
 - Page View
-  - entry view links to the page view, and vice versa
-  - updated red boxes so the user knows what they mean and they look good (label saying 'needs review'?)
+  - entry view links to the page view, and vice versa (DONE)
+  - updated red boxes so the user knows what they mean and they look good (label saying 'needs review'?) (DONE)
 - Design
   - consistent logo and color scheme
 - Settings Page

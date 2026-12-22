@@ -87,7 +87,7 @@ struct TranscriptionBanner: View {
                 } label: {
                     Image(systemName: "xmark")
                 }
-            case .transcribing, .segmenting:
+            case .transcribing, .reviewing, .segmenting:
                 ProgressView()
                     .controlSize(.small)
             case .done:

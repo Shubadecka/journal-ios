@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreImage
 import ImageIO
 #if canImport(UIKit)
 import UIKit
@@ -100,5 +101,20 @@ enum PageImageOps {
         #else
         NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [:])
         #endif
+    }
+
+    // Light enhancement for pages headed to the transcription model: slightly
+    // higher contrast and luminance sharpening. Lazy CIImage filters — no
+    // intermediate render.
+    static func enhance(_ image: CIImage) -> CIImage {
+        image
+            .applyingFilter("CIColorControls", parameters: [
+                kCIInputContrastKey: 1.1,
+                kCIInputBrightnessKey: 0.02,
+            ])
+            .applyingFilter("CISharpenLuminance", parameters: [
+                kCIInputSharpnessKey: 0.4,
+                kCIInputRadiusKey: 2,
+            ])
     }
 }

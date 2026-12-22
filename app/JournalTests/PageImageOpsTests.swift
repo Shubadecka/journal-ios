@@ -1,4 +1,4 @@
-import CoreGraphics
+import CoreImage
 import Foundation
 import Testing
 
@@ -133,5 +133,17 @@ struct PageImageOpsTests {
         // JPEG magic bytes: FF D8.
         #expect(jpeg.first == 0xFF)
         #expect(jpeg.dropFirst().first == 0xD8)
+    }
+
+    @Test("enhance keeps the image extent and renders")
+    func enhancePreservesExtentAndRenders() throws {
+        let source = try #require(makeImage(width: 8, height: 8) { context in
+            fill(context, CGRect(x: 0, y: 0, width: 8, height: 8), red)
+        })
+        let original = CIImage(cgImage: source)
+        let enhanced = PageImageOps.enhance(original)
+        #expect(enhanced.extent == original.extent)
+        let rendered = CIContext().createCGImage(enhanced, from: enhanced.extent)
+        #expect(rendered != nil)
     }
 }

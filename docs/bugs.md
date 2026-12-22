@@ -1,5 +1,13 @@
 # Remaining bugs
 
+> **2026-11 note:** the retired MLX engine these bugs describe has been fully
+> removed from the repository (git history retains it). #1 (fence-strip in
+> `parseEntries`), #2 (error smuggling via `model.output`), and #3 (`generate`
+> reuse guard) were closed by the Foundation Models swap, along with the
+> engine-related cleanups in #4. The entries are kept for history; the only
+> still-open item is #4's PhotosPicker re-pick gotcha, which is unrelated to
+> the engine.
+
 Original review 2026-10-05; re-reviewed 2026-10-06 after first round of fixes.
 Fixed in round 1: `ParsedEntryRaw: Codable`, nested `NavigationStack` removed,
 `en_US_POSIX` locale, `.applyOrientationProperty`, empty `TranscriptionView.swift` deleted.

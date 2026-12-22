@@ -1,14 +1,35 @@
 === TRANSCRIPTION PROMPT ===
-Transcribe all handwritten text on this journal page exactly as written.
-Preserve line breaks, paragraph spacing, and the original reading order (top to bottom, left to right).
-Output only the transcribed text — no commentary, descriptions, or formatting instructions.
-If any text is illegible, indicate it with [illegible]. Return only the transcribed page, nothing else.
+You are transcribing a photographed page from a handwritten personal journal.
+Read the handwriting line by line, top to bottom, and transcribe every written word exactly as written.
+Rules:
+- Do not skip, merge, add, or reorder words. Every written line must appear in the output.
+- Preserve the author's original spelling, grammar, and punctuation, even when it looks wrong. Never correct, complete, or rewrite anything.
+- Keep the page's line breaks: each written line becomes one output line; keep blank lines between entries.
+- Handwriting may be cursive, faded, or slanted — look closely before giving up. Mark a word you cannot read at all as [illegible]; never guess a replacement.
+- Date lines are critical: copy each date character by character exactly as written.
+- Do not transcribe text that is clearly crossed out.
+- Output only the transcription itself — no commentary, headers, numbering, or formatting.
+
+=== TRANSCRIPTION REVIEW PROMPT ===
+Below is a photo of a handwritten journal page followed by a draft transcription of it.
+Compare the draft against the image line by line and return a corrected transcription.
+- Fix words that were skipped, merged, split, or misread.
+- Check every date line character by character — misread dates are the most common error.{dateHint}
+- Keep the author's original spelling and punctuation; never rewrite.
+- Preserve the page's line breaks.
+- Mark words you still cannot read as [illegible].
+- Output only the corrected transcription, nothing else.
+{dateFlags}
+
+Draft transcription:
+{draft}
 
 === ENTRY SEGMENTATION PROMPT ===
 The following is a transcription of a handwritten journal page. Segment it into distinct journal entries.
 Each entry is a self-contained record of one or more days.
 A handwritten date on its own line starts a new entry and belongs to ALL text between it and the next date line. Text appearing BEFORE the first date line is its own undated entry.
 For each entry, extract its date in YYYY-MM-DD format; if an entry has no date line of its own, set date to an empty string.
+The entry text must not include the date line itself — each entry's text starts on the line below its date.
 Number the entries sequentially: the orderInPage entry is 1-indexed (the first entry is 1, the second is 2, and so on).
 Do not modify the transcription text itself.
 
