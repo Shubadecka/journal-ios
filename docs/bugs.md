@@ -9,6 +9,11 @@ entirely, and the throwing `LanguageModelSession.respond` API replaces the
 output-smuggling FastVLM wrapper (deleted). Work through top to bottom.
 Status: `[ ]` open, `[x]` fixed, `[~]` won't fix (with reason).
 
+> **Layout note:** the repo was reorganized and the FastVLM engine removed.
+> File paths in the fixed entries below refer to the pre-rename layout
+> (`app/FastVLM App/` → `app/Journal/`); `FastVLMModel.swift` and `parseEntries`
+> were deleted with the engine swap. Current code lives in `app/Journal/`.
+
 ---
 
 ## 1. Fence-strip in `parseEntries` can crash the app — introduced by the fix
@@ -18,7 +23,7 @@ Status: `[ ]` open, `[x]` fixed, `[~]` won't fix (with reason).
   slicing no longer exist. `[illegible]` markers pass through guided
   generation verbatim (verified by probe).
 
-- **File:** `app/FastVLM App/TranscriptionService.swift:59`
+- **File:** `app/Journal/TranscriptionService.swift` (the quoted `parseEntries` code below was deleted in the engine swap — kept for history)
 - **Severity:** 🔴 runtime crash (regression)
 
 Current code:
@@ -67,7 +72,7 @@ mutated — use `let`.
   propagate as errors into `TranscriptionQueue.drain`'s catch and surface as
   `JobPhase.failed(error.localizedDescription)`.
 
-- **File:** `app/FastVLM App/FastVLMModel.swift:167`
+- **File:** `FastVLMModel.swift` (deleted with the engine swap; pre-rename path)
 - **Severity:** 🟡 feeds bug #1, misleading errors
 
 On failure, `generate` sets `output = "Failed: \(error)"` and returns normally,
@@ -87,7 +92,7 @@ propagate it.
   the new service creates one `LanguageModelSession` per call, so there is no
   shared task to race.
 
-- **File:** `app/FastVLM App/FastVLMModel.swift:113`
+- **File:** `FastVLMModel.swift` (deleted with the engine swap; pre-rename path)
 - **Severity:** 🟢 not reachable today, but a landmine
 
 ```swift
@@ -105,8 +110,10 @@ wrong output if parallel jobs are ever added.
   all domains are now `"JournalApp"`.
 - `[x]` `loadPrompts`' misleading count message — obsolete 2026-10: the rewrite
   splits on the two `===` headers with a single "not separating cleanly" error.
-- `[ ]` Photos picker gotcha: `onChange(of: photosPickerItem)` won't re-fire if
-  the user re-picks the **identical** photo after Cancel → `capturedImage` stays
-  nil and Transcribe stays disabled. Low priority.
-- `[~]` `ParsedEntry: Codable` conformance is unnecessary (it's constructed
-  manually, never decoded). Harmless — remove or keep, taste call.
+- `[ ]` Photos picker gotcha, now in `app/Journal/ImportView.swift`:
+  `onChange(of: pickedItems)` won't re-fire if the user re-picks the
+  **identical** photo set after removing the draft (the array compares equal),
+  so the picker's result is ignored. Verify against the current flow before
+  fixing. Low priority.
+- `[x]` `ParsedEntry: Codable` conformance — removed; the type has no Codable
+  conformance anymore (obsolete after the rewrite).

@@ -1,15 +1,23 @@
 # Implementation Plan: Journal Transcription App
 
+> **Status note:** This is the original design document from the fork of Apple's
+> FastVLM demo. The app now runs on Apple Intelligence (Foundation Models) and
+> lives in `app/Journal/` (project `app/Journal.xcodeproj`). The design below is
+> largely implemented; where this document conflicts with the code, the code in
+> `app/Journal/` and `AGENTS.md` wins.
+
 ## What we're building
 
-An iOS/macOS app that transcribes handwritten journal pages using FastVLM (an
-on-device Vision-Language Model), then separates the transcription into
-individual entries that you can search and browse later. Everything runs
-on-device — no server, no data leaves the device.
+An iOS/macOS/visionOS app that transcribes handwritten journal pages using
+Apple Intelligence (the on-device system language model, via the Foundation
+Models framework), then separates the transcription into individual entries
+that you can search and browse later. Everything runs on-device — no server,
+no data leaves the device.
 
-This is a fork of Apple's FastVLM demo app. The existing demo is a live-camera
-VLM chat. We're repurposing its model-loading and inference plumbing into a
-capture → transcribe → segment → review → save → search workflow.
+This started as a fork of Apple's FastVLM demo app (a live-camera VLM chat).
+We repurposed its workflow into capture → transcribe → segment → review →
+save → search; the FastVLM/MLX engine and the Python training stack have
+since been removed.
 
 ---
 
@@ -20,7 +28,7 @@ Think of this like defining ORM models in SQLAlchemy or Django. SwiftData
 and it automatically creates the database table, handles inserts/queries, and
 syncs with SwiftUI views.
 
-Create a new file: `app/FastVLM App/JournalModels.swift`
+Create a new file: `app/Journal/JournalModels.swift`
 
 ```swift
 import Foundation
@@ -33,10 +41,11 @@ import SwiftData
 class JournalPage {
     @Attribute(.unique) var id: UUID
     var imageData: Data          // the captured/uploaded photo, stored as binary
-    var firstEntryDate: Date     // user annotates this when uploading
-    var fullTranscription: String  // raw VLM output for the whole page
+    var firstEntryDate: Date     // page date: first detected entry date (or fallback)
+    var fullTranscription: String  // raw model output for the whole page
     var transcriptionError: String? // set when transcription failed; nil = clean
     var createdAt: Date
+    var updatedAt: Date
 
     // One page has many entries. Inverse relationship.
     @Relationship(deleteRule: .cascade, inverse: \JournalEntry.pages)
@@ -47,7 +56,9 @@ class JournalPage {
         self.imageData = imageData
         self.firstEntryDate = firstEntryDate
         self.fullTranscription = ""
+        self.transcriptionError = nil
         self.createdAt = Date()
+        self.updatedAt = Date()
     }
 }
 
@@ -86,18 +97,22 @@ Swift has two main ways to define a type:
 
 ### Setting up the database container
 
-In `app/FastVLM App/FastVLMApp.swift`, you tell the app about the models:
+In `app/Journal/JournalApp.swift`, you tell the app about the models and
+inject the transcription queue:
 
 ```swift
 @main
-struct FastVLMApp: App {
+struct JournalApp: App {
+    @State private var transcriptionQueue = TranscriptionQueue()
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
         }
         // This is like telling SQLAlchemy's create_all() which tables to manage.
         // modelContainer creates/opens a SQLite database under the hood.
         .modelContainer(for: [JournalPage.self, JournalEntry.self])
+        .environment(transcriptionQueue)
     }
 }
 ```
@@ -177,7 +192,7 @@ page date, later entries to previous date + 1 day) and sets
 
 ### The prompts
 
-Both prompts live in `app/FastVLM App/prompts.txt` so you can edit them
+Both prompts live in `app/Journal/prompts.txt` so you can edit them
 without touching code. The file has two `=== … ===` sections:
 **TRANSCRIPTION PROMPT** (sent with the image) and **ENTRY SEGMENTATION
 PROMPT** (sent with the transcription text injected at `{transcription}`).
@@ -196,32 +211,32 @@ below it, `YYYY-MM-DD` formatting, empty string for undated entries, and
 
 ## UI screens
 
-The current `ContentView.swift` is a live-camera chat. We need to restructure
-it into a multi-screen app. Here's the screen map:
+The demo's `ContentView.swift` live-camera chat has been removed. The app is a
+multi-screen shell. Here's the screen map:
 
 ```
-App root (FastVLMApp)
-├── RootView             ← shell: bottom bar with Entries / Pages / + / Settings;
-│                          banner stays pinned at the top of the content (a plain
-│                          VStack row, zero-height when the queue is idle)
+App root (JournalApp → RootView)
+├── RootView             ← shell: banner on top, bottom bar with Entries / Pages /
+│                          + (New) / Settings, one NavigationStack per tab
 ├── TranscriptionBanner  ← queue status row; expands inline for job details
-├── EntryListView        ← main screen: browse + search entries (replaces ContentView's role)
-│   ├── CaptureButton    ← opens CaptureView
-│   ├── SearchBar        ← filters entries by text
-│   └── red border       ← rows with needsReview == true
-├── CaptureView          ← photo capture + date picker
-│   └── (on Transcribe)  → enqueue job in TranscriptionQueue, dismiss immediately
+├── EntryListView        ← main screen: browse + search entries (plus "View Entries"
+│   │                      drill-in from a page)
+│   └── EntryDetailView  ← entry detail/edit: date + text editing, Save, delete,
+│                          "View Source Page" (zoomable sheet) / "Go to Page"
+├── ImportView / CaptureView ← New-page sheets: PhotosPicker (up to 10) / camera;
+│   └── PageReviewView   ← swipeable multi-page verification: Rotate / Crop / Undo /
+│                          Remove, then Transcribe All → enqueue & dismiss
 ├── TranscriptionQueue   ← serial background pipeline:
 │                          transcribe → segment → parse → auto-save to SwiftData
-├── PageView             ← browse captured pages (thumbnails + date)
+├── PageView             ← browse captured pages (thumbnails + date + status)
 │   └── PageDetailView   ← page image; failed pages show the error here;
-│                          "Re-transcribe" button at the bottom
-└── EntryDetail (edit)   ← tap a flagged entry to fix its date/text, merge
+│                          "Re-transcribe" button; edit page date; "View Entries"
+└── SettingsView         ← engine availability, library stats, version, about
 ```
 
 ### Screen 1: EntryListView (main browse/search)
 
-New file: `app/FastVLM App/EntryListView.swift`
+File: `app/Journal/EntryListView.swift`
 
 ```swift
 import SwiftUI
@@ -273,13 +288,20 @@ struct EntryListView: View {
 }
 ```
 
-### Screen 2: CaptureView (photo + date)
+### Screen 2: CaptureView / ImportView (photo intake)
 
-New file: `app/FastVLM App/CaptureView.swift`
+Files: `app/Journal/CaptureView.swift`, `app/Journal/ImportView.swift`,
+`app/Journal/PageReviewView.swift`, `app/Camera/CameraPicker.swift`
 
-This screen captures or imports a photo and lets the user pick the first entry's
-date. It reuses the existing `CameraController` for live camera, and adds a
-`PhotosPicker` (Apple's built-in photo picker) for importing existing photos.
+The design evolved: instead of a single-photo CaptureView with a date picker,
+`RootView`'s New menu opens either `ImportView` (PhotosPicker, up to 10 photos)
+or `CaptureView` (`CameraPicker`, UIKit only). Both append `PageDraft`s and end
+in `PageReviewView`, where pages can be rotated, cropped, undone, or removed
+before "Transcribe All" enqueues one job per page and dismisses. There is no
+entry-date picker anymore: undated entries fall back to the enqueue date and
+are flagged `needsReview`.
+
+The code sketch below is the original single-photo idea, kept for reference.
 
 ```swift
 import SwiftUI
@@ -339,25 +361,25 @@ struct CaptureView: View {
 }
 ```
 
-> **Platform difference:** `UIImage` is iOS-only. On macOS you'd use `NSImage`.
-> Use `#if os(iOS)` / `#elseif os(macOS)` — the existing code already does this
-> in `VideoFrameView.swift` and `InfoView.swift`.
+> **Platform difference:** `UIImage` is iOS-only. On macOS use AppKit
+> (`NSBitmapImageRep`, as `PageImageOps.jpegData` does). Use
+> `#if canImport(UIKit)` / `#if os(iOS)` / `#if os(macOS)`; the camera UI is
+> UIKit-only.
 
 ### Screen 3: TranscriptionQueue (serial background pipeline)
 
-New file: `app/FastVLM App/TranscriptionQueue.swift`
+File: `app/Journal/TranscriptionQueue.swift`
 
 There is no transcription progress screen. Jobs run in the background while
-the user keeps browsing. `TranscriptionQueue` is an `@Observable` class,
-instantiated once in `FastVLMApp` and injected via `.environment`.
+the user keeps browsing. `TranscriptionQueue` is a `@MainActor @Observable`
+class, instantiated once in `JournalApp` and injected via `.environment`.
 
-Jobs drain **serially** — this is required, not a compromise:
-`FastVLMModel` has a `running` guard (it refuses concurrent `generate` calls)
-and streams into a single shared `model.output` buffer, so two jobs running
-at once would clobber each other's output.
+Jobs drain **serially** — deliberate: one model job at a time keeps entry
+ordering and the banner's progress simple (the Foundation Models engine could
+run concurrent sessions, but nothing needs that).
 
 ```swift
-enum JobPhase {
+enum JobPhase: Equatable {
     case queued, transcribing, segmenting
     case done
     case failed(String)
@@ -366,11 +388,13 @@ enum JobPhase {
 struct TranscriptionJob: Identifiable {
     let id = UUID()
     let imageData: Data
-    let firstEntryDate: Date
+    let fallbackDate: Date        // anchors undated-entry inference
     var phase: JobPhase
-    var parsedEntries: [ParsedEntry]?
+    // Set ⇒ drain updates this page instead of inserting a new one
+    var existingPage: JournalPage?
 }
 
+@MainActor
 @Observable
 class TranscriptionQueue {
     var jobs: [TranscriptionJob] = []
@@ -381,10 +405,10 @@ class TranscriptionQueue {
     // is persisted until a job finishes and auto-saves its entries to
     // SwiftData. Accepted tradeoff: simplicity over resume support.
 
-    func enqueue(imageData: Data, firstEntryDate: Date) {
+    func enqueue(imageData: Data, fallbackDate: Date, modelContext: ModelContext) {
         jobs.append(TranscriptionJob(
-            imageData: imageData, firstEntryDate: firstEntryDate, phase: .queued))
-        startDrainingIfNeeded()   // one Task drains the queue serially
+            imageData: imageData, fallbackDate: fallbackDate, phase: .queued))
+        startDrainingIfNeeded(modelContext: modelContext)   // one Task drains serially
     }
 
     func cancelQueued(_ id: UUID) {
@@ -396,18 +420,20 @@ class TranscriptionQueue {
         // Re-runs an existing page. The job carries the page reference, so
         // the drain loop UPDATES it instead of inserting a new one.
         jobs.append(TranscriptionJob(
-            imageData: page.imageData, firstEntryDate: page.firstEntryDate,
+            imageData: page.imageData, fallbackDate: page.firstEntryDate,
             phase: .queued, existingPage: page))
         startDrainingIfNeeded(modelContext: modelContext)
     }
 }
 ```
 
-The drain loop per job: `transcribe(image)` → `segment(text, pageDate)` →
-`parseEntries` → insert `JournalPage` + `JournalEntry` records into
-`modelContext`, then mark the job `.done`. Failures save the page — image +
-date + error message in `transcriptionError` — so a failed capture is never
-lost (see "PageView & re-transcription" below).
+The drain loop per job: resolves/creates the `JournalPage` first (so PageView
+can show a spinner) → `transcribePage(image)` → `segmentPageTranscription(text,
+pageDate)` → insert `JournalEntry` records into `modelContext`, then mark the
+job `.done`. On a successful re-run it replaces the page's exclusive entries
+and updates `fullTranscription` / `firstEntryDate`. Failures save the page —
+image + date + error message in `transcriptionError` — so a failed capture is
+never lost (see "PageView & re-transcription" below).
 
 **Auto-save + review flags.** Because saving is automatic, review is deferred
 instead of blocking:
@@ -420,32 +446,34 @@ instead of blocking:
 
 ### Screen 4: TranscriptionBanner (queue status, pinned above everything)
 
-New file: `app/FastVLM App/TranscriptionBanner.swift`
+File: `app/Journal/TranscriptionBanner.swift`
 
-An inline banner pinned to the app root with `.safeAreaInset(edge: .top)` in
-`FastVLMApp.swift` — it sits above **every** screen, not inside
-`EntryListView`.
+An inline banner pinned above all tab content as a plain VStack row in
+`RootView.swift` (zero-height when idle) — it sits above **every** screen, not
+inside `EntryListView`. (It is deliberately not a bottom `safeAreaInset`: on
+iOS 27 the inset's expanded safe area doesn't reach pushed NavigationStack
+content.)
 
-- Collapsed: one line, e.g. `⟳ Transcribing 2/3…`. Hidden entirely when
-  `jobs.isEmpty`.
+- Collapsed: one line, e.g. `Transcribing page 2 of 3…`, or a status line
+  (`2 queued · 1 failed`, `Done`). Hidden entirely when `jobs.isEmpty`.
 - Tap toggles expansion in place: per-job rows (thumbnail, page date, phase,
-  ✕ on queued rows only).
+  ✕ on queued rows; ✕ to dismiss failed rows).
 - Done jobs flash briefly (removed automatically ~2s after completing).
-- Failed rows show in red until dismissed — transitional, until PageView
-  takes over failure display (see below).
+- Failed rows show in red until dismissed with the ✕; the page's error also
+  lives in `transcriptionError` (PageView red border, PageDetailView message).
 - Reads `TranscriptionQueue` from the environment; `@Observable` makes UI
   updates automatic as phases change.
 
 ### PageView & re-transcription
 
-New files: `app/FastVLM App/PageView.swift`, `app/FastVLM App/PageDetailView.swift`
+Files: `app/Journal/PageView.swift`, `app/Journal/PageDetailView.swift`
 
 **Failure display.** When a job fails, the queue saves the page — image +
 `firstEntryDate`, empty `fullTranscription`, `transcriptionError` set — instead
 of dropping it:
 
-- `PageView` (entry point: toolbar button in `EntryListView`) lists captured
-  pages as thumbnails with dates.
+- `PageView` (a tab in the bottom bar) lists captured pages as thumbnails
+  with dates.
 - Page state is **derived, no status enum**: `transcriptionError != nil` →
   failed; `fullTranscription.isEmpty` → pending; else done.
 - A failed page's thumbnail gets a red border — same stroke-overlay technique
@@ -475,88 +503,88 @@ of dropping it:
 - Guard: if a job for the same page is already queued/running, the
   Re-transcribe button is disabled (derived from `queue.jobs`).
 
-Once PageView exists, failed banner rows become secondary — keep the
-tap-to-dismiss behavior; a follow-up can auto-drop them like done jobs.
+Failed banner rows stay in the banner until dismissed with the ✕; done rows
+auto-drop after ~2s.
 
 ### Reviewing flagged entries (red border in EntryListView)
 
 Entries auto-save, so review happens whenever the user feels like it:
 
-- `EntryListView` draws a red border (`.overlay(RoundedRectangle().stroke(.red))`)
-  on rows whose `entry.needsReview == true` — a "big indicator" that doesn't
-  interrupt the flow.
-- Tapping a flagged entry opens an edit view (to be built; same editing UI the
-  old ReviewView sketch had: inline DatePicker, TextEditor, merge-with-next
-  button) so dates and text can be fixed at the user's leisure.
+- `EntryListView` shows a red "Needs Review" capsule badge on rows whose
+  `entry.needsReview == true`.
+- Tapping an entry opens `EntryDetailView`, where its date and text can be
+  edited (draft state; Save writes to SwiftData and clears `needsReview`).
 - `@Query` auto-refreshes when SwiftData changes, so freshly saved entries
   — flagged or not — just appear in the list.
 
 ### Wiring it all together
 
-Update `app/FastVLM App/FastVLMApp.swift` to use `EntryListView` as the root,
-inject the queue once, and pin the banner above everything:
+`app/Journal/JournalApp.swift` sets `RootView` as the window content, injects
+the queue once, and attaches the SwiftData container:
 
 ```swift
 @main
-struct FastVLMApp: App {
+struct JournalApp: App {
+    @State private var transcriptionQueue = TranscriptionQueue()
+
     var body: some Scene {
         WindowGroup {
-            EntryListView()    // was: ContentView()
-                .environment(TranscriptionQueue())          // one instance for the app
-                .safeAreaInset(edge: .top) {                // banner above ALL screens
-                    TranscriptionBanner()
-                }
+            RootView()
         }
         .modelContainer(for: [JournalPage.self, JournalEntry.self])
+        .environment(transcriptionQueue)
     }
 }
 ```
 
-The old `ContentView.swift` live-camera demo has been removed from the
-project. The `Video` framework files (`CameraController`, `VideoFrameView`)
-stay — CaptureView will reuse them for live capture.
+`RootView` puts `TranscriptionBanner` at the top, the per-tab
+`NavigationStack`s in the middle (Entries / Pages / Settings), and the
+`BottomBar` (tabs + New menu) below. The old `ContentView.swift` live-camera
+demo, the vendored FastVLM framework, and the Python training stack have all
+been removed from the project.
 
 ---
 
 ## Implementation order
 
 Work top-down through these steps. Each step builds on the previous one, and
-each is independently testable.
+each is independently testable. Steps 1–7 are implemented; Step 8 is partially
+done.
 
-### Step 1: SwiftData models + container (no UI, no model)
+### Step 1: SwiftData models + container (no UI, no model) — Done
 
-- Create `app/FastVLM App/JournalModels.swift` with `JournalPage` and
+- Create `app/Journal/JournalModels.swift` with `JournalPage` and
   `JournalEntry` (code above).
-- Add `.modelContainer(for:)` to `FastVLMApp.swift`.
+- Add `.modelContainer(for:)` to `JournalApp.swift`.
 - **Test:** Build the app. It should compile and launch with an empty database.
   No UI changes yet — just confirm it runs.
 
-### Step 2: EntryListView (read-only browse, no entries yet)
+### Step 2: EntryListView (read-only browse, no entries yet) — Done
 
-- Create `app/FastVLM App/EntryListView.swift`.
-- Set it as the root view in `FastVLMApp.swift`.
+- Create `app/Journal/EntryListView.swift`.
+- Set it as the root view in `JournalApp.swift`.
 - **Test:** Build and run. You should see an empty list with a search bar and
   a "+" button. The "+" button doesn't go anywhere yet.
 
-### Step 3: TranscriptionService (model calls, no UI)
+### Step 3: TranscriptionService (model calls, no UI) — Done
 
-- Create `app/FastVLM App/TranscriptionService.swift`.
+- Create `app/Journal/TranscriptionService.swift`.
 - Add `prompts.txt` to Copy Bundle Resources in Xcode.
 - **Test:** Hardcode a test image path, call `transcribe` and `segment`,
   print the result. You can do this in a temporary button on EntryListView:
   `print(await service.transcribe(image: testImage))`.
 
-### Step 4: CaptureView (photo + date input)
+### Step 4: CaptureView (photo + date input) — Done (evolved into ImportView/CaptureView + PageReviewView)
 
-- Create `app/FastVLM App/CaptureView.swift`.
+- Create `app/Journal/CaptureView.swift`.
 - Wire the "+" button in EntryListView to navigate to CaptureView.
 - The "Transcribe" button calls `queue.enqueue(...)` and dismisses — the
   transcription doesn't run yet (the queue is next).
 
-### Step 5: TranscriptionQueue (the background pipeline)
+### Step 5: TranscriptionQueue (the background pipeline) — Done
 
-- Create `app/FastVLM App/TranscriptionQueue.swift`.
-- Inject it via `.environment(TranscriptionQueue())` in `FastVLMApp.swift`.
+- Create `app/Journal/TranscriptionQueue.swift`.
+- Inject it via `.environment(TranscriptionQueue())` in `JournalApp.swift`.
 - The drain loop calls `TranscriptionService.transcribe` then `.segment`,
   then inserts `JournalPage` + `JournalEntry` records (with `needsReview`
   flags) into `modelContext`.
@@ -565,9 +593,9 @@ each is independently testable.
   entries appear when done. Verify `needsReview` is true only for entries
   with inferred ("DATE: none" / inherited) dates.
 
-### Step 6: TranscriptionBanner + needs-review editing (close the loop)
+### Step 6: TranscriptionBanner + needs-review editing (close the loop) — Done
 
-- Create `app/FastVLM App/TranscriptionBanner.swift`; pin it with
+- Create `app/Journal/TranscriptionBanner.swift`; pin it with
   `.safeAreaInset(edge: .top)` at the app root so it sits above every screen.
 - Draw a red border on `needsReview` rows in `EntryListView`; tapping a
   flagged entry opens the edit view (inline DatePicker, TextEditor,
@@ -577,7 +605,7 @@ each is independently testable.
   flagged entry's date clears the flag. Search for a word in the
   transcription to confirm search works.
 
-### Step 7: PageView + re-transcription
+### Step 7: PageView + re-transcription — Done
 
 - Add `transcriptionError: String?` to `JournalPage` (optional property —
   SwiftData lightweight-migrates it, no DB wipe needed).
@@ -591,13 +619,19 @@ each is independently testable.
   re-transcribe a good page: its page-exclusive entries disappear and new
   ones appear; an entry shared with another page survives untouched.
 
-### Step 8: Polish
+### Step 8: Polish — Partial
 
 - Empty states ("No entries yet — capture your first page!")
 - Error handling (model fails to load, transcription is garbage, etc.)
 - Date formatting in the list
 - Image viewing (tap an entry to see its source page image)
 - Delete entries/pages
+
+**Beyond the original plan (implemented):** `PageDraft` / `PageReviewView` /
+`CropSheet` (multi-photo verification with rotate / crop / undo), `ImportView`,
+`EntryDetailView`, `ZoomablePageImageView`, `SettingsView`, bottom-bar tab
+navigation with per-tab `NavigationStack`s, the Entries page-filter drill-in,
+the unsaved-changes gate, and the `JournalTests` Swift Testing suite.
 
 ---
 
@@ -616,7 +650,7 @@ each is independently testable.
 | `some View` | — | — | "some type that conforms to View protocol" — like a generic return type. Don't overthink it. |
 | `async`/`await` | `async`/`await` | `async`/`await` | Same concept. |
 | `Task { }` | `asyncio.create_task()` | `new Promise()` | Launch async work. Cancelled when the view disappears (if in `.task`). |
-| `AsyncStream` | async generator (`async yield`) | Observable / async iterable | How camera frames are streamed. |
+| `AsyncStream` | async generator (`async yield`) | Observable / async iterable | Not used anymore — the camera is a UIKit picker, not a frame stream. |
 | `.task { }` | `useEffect(() => {...}, [])` | `useEffect` | Runs async code when a view appears. |
 | `#if os(iOS)` | — | — | Compile-time conditional. Not runtime — the other branch isn't even compiled. |
 | `Protocol` | ABC / interface | TypeScript interface | A contract a type can conform to. |
@@ -650,21 +684,26 @@ for free.
 
 | File | Role | Status |
 |---|---|---|
-| `app/FastVLM App/FastVLMApp.swift` | App entry point — injects the SwiftData container + TranscriptionQueue into `RootView` | Done |
-| `app/FastVLM App/RootView.swift` | Bottom-bar shell: per-tab NavigationStacks, banner row, new-page sheet | Done |
-| `app/FastVLM App/SettingsView.swift` | Apple Intelligence status, library stats, version, About/licenses | Done |
-| `app/FastVLM App/prompts.txt` | Transcription + segmentation prompts | Done |
-| `app/FastVLM App/JournalModels.swift` | SwiftData models (+ `transcriptionError` failure state on pages) | Done |
-| `app/FastVLM App/TranscriptionService.swift` | Two-call pipeline (Foundation Models: image attachment + guided generation) + date inference | Done |
-| `app/FastVLM App/TranscriptionQueue.swift` | Serial background job queue: transcribe → segment → auto-save. **In-memory only — app kill deletes all in-progress images/text.** | Done |
-| `app/FastVLM App/TranscriptionBanner.swift` | Inline queue banner pinned above every screen | Done |
-| `app/FastVLM App/EntryListView.swift` | Browse + search entries; red border on needsReview rows | Done |
-| `app/FastVLM App/CaptureView.swift` | Photo capture + date picker; enqueues and dismisses | Done |
-| `app/FastVLM App/PageView.swift` | Browse pages (thumbnails); derived state, spinner for in-flight jobs | Done |
-| `app/FastVLM App/PageDetailView.swift` | Page image + error; Re-transcribe button at the bottom | Done |
-| `app/FastVLM App/EntryDetailView.swift` | Edit flagged entries: dates, text, merge (name TBD) | Create |
-| `app/Video/CameraController.swift` | AVFoundation camera | Reuse in CaptureView |
-| `app/Video/VideoFrameView.swift` | Camera preview view | Reuse in CaptureView |
+| `app/Journal/JournalApp.swift` | App entry point — SwiftData container + TranscriptionQueue injection; root `RootView` | Done |
+| `app/Journal/RootView.swift` | Bottom-bar shell: per-tab NavigationStacks, banner row, new-page sheets, unsaved-changes gate | Done |
+| `app/Journal/SettingsView.swift` | Apple Intelligence status, library stats, version, About | Done |
+| `app/Journal/prompts.txt` | Transcription + segmentation prompts | Done |
+| `app/Journal/JournalModels.swift` | SwiftData models (+ `transcriptionError` failure state on pages) | Done |
+| `app/Journal/TranscriptionService.swift` | Two-call pipeline (Foundation Models: image attachment + guided generation) + date inference | Done |
+| `app/Journal/TranscriptionQueue.swift` | Serial background job queue: transcribe → segment → auto-save. **In-memory only — app kill deletes all in-progress images/text.** | Done |
+| `app/Journal/TranscriptionBanner.swift` | Inline queue banner pinned above every screen | Done |
+| `app/Journal/EntryListView.swift` | Browse + search entries; Needs Review badge on flagged rows; page filter | Done |
+| `app/Journal/EntryDetailView.swift` | Entry detail/edit: drafts, Save, delete, "View Source Page", "Go to Page" | Done |
+| `app/Journal/CaptureView.swift` | Camera capture sheet (UIKit only); appends drafts | Done |
+| `app/Journal/ImportView.swift` | Photos import sheet (PhotosPicker, up to 10) | Done |
+| `app/Journal/PageReviewView.swift` | Multi-page verification/edit screen shared by Import/Capture | Done |
+| `app/Journal/PageDraft.swift` | PageDraft + PageImageOps (rotate/crop/JPEG) + pageThumbnail | Done |
+| `app/Journal/CropSheet.swift` | Free-form crop popup + pure geometry helpers | Done |
+| `app/Journal/PageView.swift` | Browse pages (thumbnails); derived state, spinner for in-flight jobs | Done |
+| `app/Journal/PageDetailView.swift` | Page image + error; Re-transcribe button; edit page date; "View Entries" | Done |
+| `app/Journal/ZoomablePageImageView.swift` | Pinch-zoom page image sheet | Done |
+| `app/Camera/CameraPicker.swift` | UIImagePickerController wrapper (UIKit only) | Done |
+| `app/JournalTests/` | Swift Testing suites: TranscriptionService, PageImageOps, CropSheetGeometry | Done |
 
 ---
 
@@ -673,19 +712,19 @@ for free.
 | Decision | Choice |
 |---|---|
 | Storage | SwiftData (`@Model` classes, SQLite under the hood) |
-| Capture | Single photo per page now; many-to-many schema ready for multi-page |
+| Capture | Multi-page batches: Import (up to 10) and camera appends, one photo per page; `PageReviewView` edits before Transcribe All |
 | Search | `localizedStandardContains` on entry text + date-sorted browse; SQLite FTS5 later if needed |
-| Platform | iOS + macOS (universal, using `#if os(iOS)` / `#elseif os(macOS)`) |
-| Cross-page entries | Manual merge in the entry edit view (tap a flagged entry; can merge adjacent entries) |
-| Entry dating | Model extracts dates from text during segmentation; falls back to page's `firstEntryDate` |
+| Platform | iOS + macOS + visionOS (universal; `#if canImport(UIKit)` / `#if os(iOS)` / `#if os(macOS)`) |
+| Cross-page entries | Many-to-many `pages` schema; merging an entry across pages is still future work |
+| Entry dating | Model extracts dates during segmentation; undated entries infer page date / previous + 1 day and set `needsReview`; page date = first detected date |
 | Segmentation | Second model call (text-only, Foundation Models guided generation into `SegmentedPage`) using the segmentation prompt |
-| Prompts | `app/FastVLM App/prompts.txt` — editable, loaded at runtime via `Bundle.main` |
+| Prompts | `app/Journal/prompts.txt` — editable, loaded at runtime via `Bundle.main` |
 | Transcription | Backgrounded serial queue (`TranscriptionQueue`) — no progress screen; user never waits on the model |
 | Job persistence | In-memory only: killing the app deletes all in-progress images and text; finished results auto-save to SwiftData |
-| Review | Auto-save + `needsReview` flag on inferred dates; red border in EntryListView; edit on tap, never blocking |
+| Review | Auto-save + `needsReview` flag on inferred dates; Needs Review badge in EntryListView; edit on tap, never blocking |
 | Cancel | Queued jobs cancellable from the banner; the active job runs to completion |
-| Failure handling | Failed job saves the page (image + `transcriptionError`); red border in PageView, error on tap in the detail view |
-| Re-transcription | Button at the bottom of the page detail screen; updates the existing page; entries exclusive to that page are deleted only after the new run succeeds |
+| Failure handling | Failed job saves the page (image + `transcriptionError`); red border in PageView, error in the detail view |
+| Re-transcription | Button in PageDetailView; updates the existing page; entries exclusive to that page are deleted only after the new run succeeds |
 
 ---
 
@@ -705,18 +744,18 @@ for free.
 3. **Image storage size:** Storing full-resolution photos as `Data` in SwiftData
    works but can bloat the database. Consider downsampling before storage, or
    storing images as files in the app's Documents directory and keeping only a
-   path reference in SwiftData. Decide during Step 5 (where auto-save happens).
+   path reference in SwiftData. Still open: pages store full-resolution
+   `imageData` in SwiftData.
 
 4. **macOS photo import:** `PhotosPicker` works on both platforms, but macOS
    also benefits from drag-and-drop file import. Consider adding a
-   `.fileImporter` modifier for Mac. Low priority — the camera/PhotosPicker
-   path works cross-platform.
+   `.fileImporter` modifier for Mac. Still open — PhotosPicker only. Low
+   priority.
 
-5. **Multiple pages per upload session:** The plan assumes one page at a time.
-   A future enhancement: batch upload several pages, transcribe them in
-   sequence, then review all entries together (where cross-page merging
-   becomes most useful). The data model already supports this via the
-   many-to-many relationship.
+5. **Multiple pages per upload session:** ~~The plan assumes one page at a
+   time.~~ Resolved: `ImportView` (up to 10) and `CaptureView` (appends
+   captures) both go through `PageReviewView`, and "Transcribe All" enqueues
+   one job per page. Cross-page entry merging remains future work.
 
 6. **Re-transcription vs. cross-page entries:** An entry spanning pages A+B
    keeps its stale page-A content after A is re-transcribed (deletion rule
