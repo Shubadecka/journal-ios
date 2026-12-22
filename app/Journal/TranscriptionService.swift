@@ -1,6 +1,36 @@
 import Foundation
 import CoreImage
 import FoundationModels
+import VisionKit
+#if canImport(UIKit)
+import UIKit
+#else
+import AppKit
+#endif
+
+// Which engine performs the image → text step. Everything downstream —
+// segmentation, date inference, needsReview, persistence — is shared and
+// always runs on Apple Intelligence; the method only swaps the OCR step.
+enum TranscriptionMethod: String, CaseIterable, Identifiable {
+    case appleIntelligence
+    case visionKit
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .appleIntelligence: "Apple Intelligence"
+        case .visionKit: "Live Text (VisionKit)"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .appleIntelligence: "The on-device Apple Intelligence model reads the page image."
+        case .visionKit: "Apple's Live Text recognition — the same engine behind Apple Photos."
+        }
+    }
+}
 
 struct ParsedEntry {
     var entry: String
@@ -69,18 +99,70 @@ enum TranscriptionService {
         return (transcription: transcriptionPrompt, segmentation: segmentationPrompt)
     }
 
-    // Transcribe a page image
-    static func transcribePage(_ image: CIImage) async throws -> String {
+    // Transcribe a page image with the chosen engine. Only this step varies
+    // — segmentation and everything after it is shared.
+    static func transcribePage(_ image: CIImage, method: TranscriptionMethod) async throws -> String {
+        switch method {
+        case .appleIntelligence:
+            return try await transcribeWithAppleIntelligence(image)
+        case .visionKit:
+            return try await transcribeWithVisionKit(image)
+        }
+    }
+
+    // One session per call: no shared transcript, no context growth
+    // across pages.
+    private static func transcribeWithAppleIntelligence(_ image: CIImage) async throws -> String {
         try ensureAppleIntelligence()
         let prompts = try loadPrompts()
-        // One session per call: no shared transcript, no context growth
-        // across pages.
         let session = LanguageModelSession()
         let response = try await session.respond {
             prompts.transcription
             Attachment(image)
         }
         return response.content
+    }
+
+    // VisionKit's Live Text recognizer, headless: the same engine Apple
+    // Photos uses. No prompt or session — the transcript comes back as-is
+    // and feeds the shared segmentation pass. Any failure (unsupported
+    // device, no text, empty result) throws like every other pipeline
+    // error, so the page keeps its image and nothing silently switches
+    // engines.
+    private static func transcribeWithVisionKit(_ image: CIImage) async throws -> String {
+        guard ImageAnalyzer.isSupported else {
+            throw visionKitFailure("Live Text (VisionKit) is not supported on this device.")
+        }
+        let configuration = ImageAnalyzer.Configuration([.text])
+        #if canImport(UIKit)
+        let analysis = try await ImageAnalyzer().analyze(
+            UIImage(ciImage: image), configuration: configuration)
+        #else
+        // AppKit's analyzer takes an NSImage; render the upright CIImage
+        // (EXIF orientation is baked in at decode) through a CGImage.
+        guard let cgImage = CIContext().createCGImage(image, from: image.extent) else {
+            throw visionKitFailure("Could not render the page image for Live Text.")
+        }
+        let nsImage = NSImage(
+            cgImage: cgImage,
+            size: NSSize(width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)))
+        let analysis = try await ImageAnalyzer().analyze(
+            nsImage, orientation: .up, configuration: configuration)
+        #endif
+        guard analysis.hasResults(for: .text) else {
+            throw visionKitFailure("Live Text could not find any text in this image.")
+        }
+        let transcript = analysis.transcript
+        guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw visionKitFailure("Live Text returned an empty transcription.")
+        }
+        return transcript
+    }
+
+    private static func visionKitFailure(_ message: String) -> NSError {
+        NSError(domain: "JournalApp", code: 6, userInfo: [
+            NSLocalizedDescriptionKey: message,
+        ])
     }
 
     // Segment a page transcription into entries

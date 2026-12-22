@@ -22,6 +22,8 @@ struct PageReviewView<Accessory: View>: View {
     // Which page is showing; tagged per draft id so edits and appends never
     // re-index the selection.
     @State private var selectedDraftID: PageDraft.ID?
+    // Engine chooser shown when Transcribe All is tapped.
+    @State private var showEnginePicker = false
 
     // Host-provided control placed at the leading edge of the bottom action
     // row — e.g. ImportView's re-open-the-picker button. Hosts without one
@@ -161,23 +163,13 @@ struct PageReviewView<Accessory: View>: View {
                 accessory()
                 Spacer()
                 Button("Transcribe All") {
-                    // Enqueue one job per photo and close immediately —
-                    // the user is never blocked waiting on the model. The date
-                    // picker was dropped from this screen: undated entries infer
-                    // today at save time and keep their needsReview flag.
+                    // Ask which engine should read the pages, then enqueue
+                    // one job per photo and close immediately — the user is
+                    // never blocked waiting on the model. The date picker was
+                    // dropped from this screen: undated entries infer today
+                    // at save time and keep their needsReview flag.
                     guard !drafts.isEmpty else { return }
-                    for draft in drafts {
-                        // Edited drafts encode once, here; the fallback keeps a
-                        // near-impossible encode failure from dropping a photo.
-                        let data = draft.isEdited
-                            ? (PageImageOps.jpegData(from: draft.working) ?? draft.originalData)
-                            : draft.originalData
-                        queue.enqueue(
-                            imageData: data,
-                            fallbackDate: Date.now,
-                            modelContext: modelContext)
-                    }
-                    dismiss()
+                    showEnginePicker = true
                 }
                 .disabled(drafts.isEmpty)
                 .buttonStyle(.borderedProminent)
@@ -190,6 +182,26 @@ struct PageReviewView<Accessory: View>: View {
                     drafts[index].working = cropped
                     drafts[index].isEdited = true
                 }
+            }
+        }
+        .sheet(isPresented: $showEnginePicker) {
+            // Choosing an engine enqueues the batch and dismisses this
+            // sheet — the picker is presented over it, so it goes away
+            // with the dismissal and needs no separate close.
+            TranscriptionMethodPicker { method in
+                for draft in drafts {
+                    // Edited drafts encode once, here; the fallback keeps a
+                    // near-impossible encode failure from dropping a photo.
+                    let data = draft.isEdited
+                        ? (PageImageOps.jpegData(from: draft.working) ?? draft.originalData)
+                        : draft.originalData
+                    queue.enqueue(
+                        imageData: data,
+                        fallbackDate: Date.now,
+                        method: method,
+                        modelContext: modelContext)
+                }
+                dismiss()
             }
         }
     }

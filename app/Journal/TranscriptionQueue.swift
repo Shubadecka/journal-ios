@@ -15,6 +15,9 @@ struct TranscriptionJob: Identifiable {
     // comes from the first date the segmentation detects. Today for new
     // jobs, the page's current date for re-runs.
     let fallbackDate: Date
+    // Which engine performs the image → text step; segmentation always
+    // stays on Apple Intelligence.
+    let method: TranscriptionMethod
     var phase: JobPhase
     // Set ⇒ drain updates this page instead of inserting a new one
     // (re-transcription of an existing page).
@@ -37,19 +40,20 @@ class TranscriptionQueue {
 
     private var drainTask: Task<Void, Never>?
 
-    func enqueue(imageData: Data, fallbackDate: Date, modelContext: ModelContext) {
+    func enqueue(imageData: Data, fallbackDate: Date, method: TranscriptionMethod, modelContext: ModelContext) {
         jobs.append(TranscriptionJob(
-            imageData: imageData, fallbackDate: fallbackDate, phase: .queued))
+            imageData: imageData, fallbackDate: fallbackDate, method: method, phase: .queued))
         startDrainingIfNeeded(modelContext: modelContext)
     }
 
     // Re-run transcription for an existing page. The drain loop updates that
     // page in place (new text + entries, old exclusive entries removed) — no
     // second copy of the page is created.
-    func retranscribe(page: JournalPage, modelContext: ModelContext) {
+    func retranscribe(page: JournalPage, method: TranscriptionMethod, modelContext: ModelContext) {
         jobs.append(TranscriptionJob(
             imageData: page.imageData,
             fallbackDate: page.firstEntryDate,
+            method: method,
             phase: .queued,
             existingPage: page))
         startDrainingIfNeeded(modelContext: modelContext)
@@ -85,6 +89,7 @@ class TranscriptionQueue {
         while let index = jobs.firstIndex(where: { $0.phase == .queued }) {
             let id = jobs[index].id
             let fallbackDate = jobs[index].fallbackDate
+            let method = jobs[index].method
 
             // Resolve/create the page BEFORE transcribing so PageView rows
             // bind spinners to existingPage uniformly — a page row exists
@@ -107,7 +112,7 @@ class TranscriptionQueue {
                 }
 
                 setPhase(.transcribing, for: id)
-                let transcription = try await TranscriptionService.transcribePage(image)
+                let transcription = try await TranscriptionService.transcribePage(image, method: method)
 
                 setPhase(.segmenting, for: id)
                 let entries = try await TranscriptionService.segmentPageTranscription(

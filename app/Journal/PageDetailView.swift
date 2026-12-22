@@ -10,7 +10,9 @@ struct PageDetailView: View {
     @Environment(\.showEntriesForPage) private var showEntriesForPage
     @Environment(\.dismiss) private var dismiss
     @State private var showDelete = false
-    @State private var showRetranscribeWarning = false
+    // Engine chooser shown when Re-transcribe is tapped; carries the
+    // destructive-action warning the old confirm alert used to show.
+    @State private var showEnginePicker = false
     // Tracks whether the page date is being edited in the title slot.
     @State private var editingDate = false
 
@@ -46,7 +48,7 @@ struct PageDetailView: View {
                 }
 
                 Button("Re-transcribe") {
-                    showRetranscribeWarning = true
+                    showEnginePicker = true
                 }
                 .disabled(hasQueuedOrActiveJob)
             }
@@ -109,14 +111,16 @@ struct PageDetailView: View {
         } message: {
             Text("This permanently deletes this page and all \(page.entries.count) entries associated with it. This cannot be undone.")
         }
-        .alert("Re-transcribe Page?", isPresented: $showRetranscribeWarning) {
-            Button("Cancel", role: .cancel) { }
-                .keyboardShortcut(.defaultAction)
-            Button("Re-transcribe", role: .destructive) {
-                queue.retranscribe(page: page, modelContext: modelContext)
-            }
-        } message: {
-            Text("All entries for this page will be deleted and recreated in the process.")
+        .sheet(isPresented: $showEnginePicker) {
+            // The picker replaces the old confirm alert: choosing an engine
+            // is the confirmation. The page stays on screen with its spinner
+            // once the job starts.
+            TranscriptionMethodPicker(
+                title: "Re-transcribe Page?",
+                warning: "All entries for this page will be deleted and recreated in the process.") { method in
+                    showEnginePicker = false
+                    queue.retranscribe(page: page, method: method, modelContext: modelContext)
+                }
         }
         #if os(iOS)
         // Inline keeps the compact bar: the large-title mode reserves a big
