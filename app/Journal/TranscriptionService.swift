@@ -11,9 +11,12 @@ import AppKit
 // Which engine performs the image → text step. Everything downstream —
 // segmentation, date inference, needsReview, persistence — is shared and
 // always runs on Apple Intelligence; the method only swaps the OCR step.
+// .dualEngine runs both OCR engines and adds an Apple Intelligence merge
+// pass that compares the two transcripts before segmentation.
 enum TranscriptionMethod: String, CaseIterable, Identifiable {
     case appleIntelligence
     case visionKit
+    case dualEngine
 
     var id: String { rawValue }
 
@@ -21,6 +24,7 @@ enum TranscriptionMethod: String, CaseIterable, Identifiable {
         switch self {
         case .appleIntelligence: "Apple Intelligence"
         case .visionKit: "Live Text (VisionKit)"
+        case .dualEngine: "Both Engines + AI Merge"
         }
     }
 
@@ -28,6 +32,7 @@ enum TranscriptionMethod: String, CaseIterable, Identifiable {
         switch self {
         case .appleIntelligence: "The on-device Apple Intelligence model reads the page image."
         case .visionKit: "Apple's Live Text recognition — the same engine behind Apple Photos."
+        case .dualEngine: "Runs both engines on the page, then has Apple Intelligence compare the two transcripts and merge them into the best single reading. Slowest, most thorough."
         }
     }
 }
@@ -76,7 +81,7 @@ enum TranscriptionService {
     }
 
     // Load prompts from the prompts.txt file
-    static func loadPrompts() throws -> (transcription: String, segmentation: String) {
+    static func loadPrompts() throws -> (transcription: String, segmentation: String, merge: String) {
         guard let url = Bundle.main.url(forResource: "prompts", withExtension: "txt") else {
             throw NSError(
                 domain: "JournalApp",
@@ -84,19 +89,24 @@ enum TranscriptionService {
                 userInfo: [NSLocalizedDescriptionKey: "prompts.txt not found in bundle"])
         }
         let contents = try String(contentsOf: url, encoding: .utf8)
-        // Splitting on BOTH headers yields three components:
+        // Splitting on ALL THREE headers yields four components:
         // [0] = anything before the first header (should be empty),
-        // [1] = transcription prompt, [2] = segmentation prompt.
+        // [1] = transcription prompt, [2] = segmentation prompt,
+        // [3] = merge prompt (the dual-engine comparison step).
         let header1 = "=== TRANSCRIPTION PROMPT ==="
         let header2 = "=== ENTRY SEGMENTATION PROMPT ==="
+        let header3 = "=== MERGE PROMPT ==="
         guard let r1 = contents.firstRange(of: header1),
               let r2 = contents.firstRange(of: header2),
-              r1.upperBound <= r2.lowerBound else {
+              let r3 = contents.firstRange(of: header3),
+              r1.upperBound <= r2.lowerBound,
+              r2.upperBound <= r3.lowerBound else {
             throw NSError(domain: "JournalApp", code: 1, userInfo: [NSLocalizedDescriptionKey: "prompts.txt not separating cleanly"])
         }
         let transcriptionPrompt = String(contents[r1.upperBound..<r2.lowerBound])
-        let segmentationPrompt = String(contents[r2.upperBound...])
-        return (transcription: transcriptionPrompt, segmentation: segmentationPrompt)
+        let segmentationPrompt = String(contents[r2.upperBound..<r3.lowerBound])
+        let mergePrompt = String(contents[r3.upperBound...])
+        return (transcription: transcriptionPrompt, segmentation: segmentationPrompt, merge: mergePrompt)
     }
 
     // Transcribe a page image with the chosen engine. Only this step varies
@@ -107,6 +117,8 @@ enum TranscriptionService {
             return try await transcribeWithAppleIntelligence(image)
         case .visionKit:
             return try await transcribeWithVisionKit(image)
+        case .dualEngine:
+            return try await transcribeWithDualEngine(image)
         }
     }
 
@@ -163,6 +175,71 @@ enum TranscriptionService {
         NSError(domain: "JournalApp", code: 6, userInfo: [
             NSLocalizedDescriptionKey: message,
         ])
+    }
+
+    // Both engines read the same page concurrently, then Apple Intelligence
+    // compares the two full-page transcripts and merges them into the best
+    // single reading; the merged text feeds segmentation exactly like a
+    // single-engine transcript.
+    //
+    // Failure policy: the engines fail independently. If one fails and the
+    // other succeeds, the surviving transcript is used as-is (identical to
+    // picking that engine alone — there is nothing left to compare
+    // against). Only a double failure is fatal. The merge step itself is
+    // required: without Apple Intelligence there is nothing to compare
+    // with, so the method fails fast with the standard availability error
+    // instead of silently degrading to Live Text alone.
+    private static func transcribeWithDualEngine(_ image: CIImage) async throws -> String {
+        try ensureAppleIntelligence()
+
+        async let aiAttempt = transcribeWithAppleIntelligence(image)
+        async let visionAttempt = transcribeWithVisionKit(image)
+
+        var aiTranscript: String?
+        var visionTranscript: String?
+        var failures: [String] = []
+
+        // Await both before handling either: awaiting them separately lets a
+        // successful engine's transcript survive its sibling's error.
+        do {
+            aiTranscript = try await aiAttempt
+        } catch {
+            failures.append("Apple Intelligence: \(error.localizedDescription)")
+        }
+        do {
+            visionTranscript = try await visionAttempt
+        } catch {
+            failures.append("Live Text (VisionKit): \(error.localizedDescription)")
+        }
+
+        if let aiTranscript, let visionTranscript {
+            return try await mergeTranscriptions(
+                visionKitTranscript: visionTranscript, aiTranscript: aiTranscript)
+        }
+        if let aiTranscript { return aiTranscript }
+        if let visionTranscript { return visionTranscript }
+
+        throw NSError(domain: "JournalApp", code: 7, userInfo: [
+            NSLocalizedDescriptionKey:
+                "Both transcription engines failed — \(failures.joined(separator: "; "))",
+        ])
+    }
+
+    // The comparison step: one Apple Intelligence session weighs the two
+    // transcripts against each other and returns the single best reading.
+    // Text-only — the image is not re-attached; the model resolves
+    // disagreements by plausibility (real words, coherent dates, consistent
+    // names) rather than by re-reading the page.
+    private static func mergeTranscriptions(
+        visionKitTranscript: String, aiTranscript: String) async throws -> String {
+        let prompts = try loadPrompts()
+        let filledPrompt = prompts.merge
+            .replacingOccurrences(of: "{transcriptionA}", with: visionKitTranscript)
+            .replacingOccurrences(of: "{transcriptionB}", with: aiTranscript)
+
+        let session = LanguageModelSession()
+        let response = try await session.respond { filledPrompt }
+        return response.content
     }
 
     // Segment a page transcription into entries

@@ -15,3 +15,20 @@ Do not modify the transcription text itself.
 Transcription:
 {transcription}
 
+=== MERGE PROMPT ===
+Two independent systems transcribed the same handwritten journal page: an OCR engine (Live Text) and a language model (Apple Intelligence). They fail in different ways: the OCR engine can misread handwriting but stays close to the page layout, while the language model writes fluent text but can invent plausible content.
+
+Compare the two transcriptions below and produce the single best transcription of the page.
+- Where the two agree, keep the text as-is.
+- Where they disagree, choose the reading most plausible for a handwritten personal journal: real words, coherent sentences, dates in one consistent format, and names and spellings consistent across the page.
+- Preserve the original line structure: a handwritten date on its own line starts a new entry, so keep dates on their own lines and keep paragraph breaks.
+- Do not add words, dates, or content that neither transcription supports, and do not drop content that both support.
+- Keep [illegible] markers where the text is genuinely unreadable.
+- Output only the merged transcription: no commentary, labels, or explanations.
+
+Transcription A (OCR engine, Live Text):
+{transcriptionA}
+
+Transcription B (language model, Apple Intelligence):
+{transcriptionB}
+
