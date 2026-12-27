@@ -62,13 +62,24 @@ struct PageDetailView: View {
                 // draft/save flow.
                 Group {
                     if editingDate {
-                        @Bindable var page = page
-                        DatePicker("Date", selection: $page.firstEntryDate, displayedComponents: .date)
+                        // No date yet: the picker needs a value to display, so
+                        // it opens on today — the user picks the real date and
+                        // it writes straight to the model.
+                        DatePicker("Date", selection: Binding(
+                            get: { page.firstEntryDate ?? Date() },
+                            set: { page.firstEntryDate = $0 }),
+                            displayedComponents: .date)
                             .labelsHidden()
                     } else {
                         HStack(spacing: 8) {
-                            Text(page.firstEntryDate, style: .date)
-                                .font(.headline)
+                            if let date = page.firstEntryDate {
+                                Text(date, style: .date)
+                                    .font(.headline)
+                            } else {
+                                Text("No date")
+                                    .font(.headline)
+                                    .foregroundStyle(.secondary)
+                            }
                             Button {
                                 editingDate.toggle()
                             } label: {

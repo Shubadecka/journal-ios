@@ -9,7 +9,10 @@ class JournalPage {
 
     // Page data
     var imageData: Data
-    var firstEntryDate: Date
+    // First date the segmentation detected on this page; nil when the page
+    // has no date (or none yet). Never defaulted — the date comes only from
+    // the transcription, or from the user editing it in PageDetailView.
+    var firstEntryDate: Date?
     var fullTranscription: String
     // Set when transcription failed; nil = clean. A failed page is saved with
     // an empty fullTranscription so it stays browsable and re-runnable.
@@ -21,10 +24,10 @@ class JournalPage {
     @Relationship(deleteRule: .cascade, inverse: \JournalEntry.pages)
     var entries: [JournalEntry] = []
 
-    init(imageData: Data, firstEntryDate: Date) {
+    init(imageData: Data) {
         self.id = UUID()
         self.imageData = imageData
-        self.firstEntryDate = firstEntryDate
+        self.firstEntryDate = nil
         self.fullTranscription = ""
         self.transcriptionError = nil
         self.createdAt = Date()
@@ -38,15 +41,18 @@ class JournalEntry {
     @Attribute(.unique)
     var id: UUID
     var text: String  // Extracted by the model from the image
-    var date: Date  // Date of the entry
+    // Date written on the entry in the transcription; nil when the page
+    // shows none. Never inferred or defaulted — the user can add one in
+    // EntryDetailView.
+    var date: Date?
     var orderInPage: Int  // Order in the page, 0-indexed
-    // True when the date was inferred (not explicitly parsed from the model
-    // output) — these entries show the Needs Review badge in the list so the
-    // user can review and fix the date whenever they want.
+    // True when no date was detected for this entry — these entries show the
+    // Needs Review badge in the list so the user can add a date whenever
+    // they want. Saving any edit clears the flag.
     var needsReview: Bool
     var pages: [JournalPage] = []  // One entry can be in multiple pages
 
-    init(text: String, date: Date, orderInPage: Int, needsReview: Bool = false) {
+    init(text: String, date: Date?, orderInPage: Int, needsReview: Bool = false) {
         self.id = UUID()
         self.text = text
         self.date = date

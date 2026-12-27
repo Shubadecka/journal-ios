@@ -74,9 +74,17 @@ struct TranscriptionBanner: View {
                     .frame(width: 36, height: 36)
             }
 
-            // Live page date once drain resolves/updates the page; the
-            // fallback (queued, not yet started) until then.
-            Text(job.existingPage?.firstEntryDate ?? job.fallbackDate, style: .date)
+            // Live page date once drain resolves/updates the page; "No date"
+            // for pages where nothing was detected. Queued rows (page not
+            // created yet) show nothing until then.
+            if let page = job.existingPage {
+                if let date = page.firstEntryDate {
+                    Text(date, style: .date)
+                } else {
+                    Text("No date")
+                        .foregroundStyle(.secondary)
+                }
+            }
 
             Spacer()
 

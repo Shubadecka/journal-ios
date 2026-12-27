@@ -85,12 +85,18 @@ struct EntryListView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text(entry.date, style: .date)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            if let date = entry.date {
+                                Text(date, style: .date)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("No date")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                             Spacer()
-                            // Red badge marks entries whose date was inferred, not
-                            // parsed from the transcription — review those.
+                            // Red badge marks entries the transcription left
+                            // undated — review those and add a date.
                             if entry.needsReview {
                                 Text("Needs Review")
                                     .font(.caption2.weight(.semibold))

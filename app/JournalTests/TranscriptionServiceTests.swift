@@ -2,7 +2,6 @@ import Foundation
 import Testing
 
 @testable import Journal
-import Foundation
 
 private func utcDate(_ year: Int, _ month: Int, _ day: Int) -> Date {
     var components = DateComponents()
@@ -15,53 +14,35 @@ private func utcDate(_ year: Int, _ month: Int, _ day: Int) -> Date {
 }
 
 
-// Tests for the segmentation-output date logic: inferDates fills undated
-// entries from the page date / the previous entry, flags every inferred date
-// needsReview, and pageDate(from:) picks the first date the model detected.
+// Tests for the segmentation-output date logic: parsedEntries assigns each
+// entry exactly the date the model detected — nil when the page shows none,
+// never inferred or defaulted — and flags undated entries needsReview;
+// firstDetectedDate(from:) picks the first detected date in page order.
 @Suite
 @MainActor
 struct TranscriptionServiceTests {
 
-    private let pageDate = utcDate(2026, 1, 1)
-    @Test("first entry without a date gets the page date and needsReview")
-    func firstEntryUndatedFallsBackToPageDate() {
-        let segments = [SegmentedEntry(date: "", entry: "A", orderInPage: 1)]
-        let entries = TranscriptionService.inferDates(from: segments, pageDate: pageDate)
+    @Test("a dated entry keeps the detected date with no review flag")
+    func datedEntryKeepsDetectedDate() {
+        let segments = [SegmentedEntry(date: "2026-01-05", entry: "B", orderInPage: 1)]
+        let entries = TranscriptionService.parsedEntries(from: segments)
 
         #expect(entries.count == 1)
-        #expect(entries[0].date == pageDate)
-        #expect(entries[0].needsReview)
-        #expect(entries[0].entry == "A")
-    }
-
-    @Test("undated entry after a dated entry infers the next day")
-    func undatedEntryAfterDatedInfersNextDay() {
-        let segments = [
-            SegmentedEntry(date: "2026-01-05", entry: "B", orderInPage: 1),
-            SegmentedEntry(date: "", entry: "C", orderInPage: 2),
-        ]
-        let entries = TranscriptionService.inferDates(from: segments, pageDate: pageDate)
-
         #expect(entries[0].date == utcDate(2026, 1, 5))
         #expect(!entries[0].needsReview)
-        #expect(entries[1].date == utcDate(2026, 1, 6))
-        #expect(entries[1].needsReview)
+        #expect(entries[0].entry == "B")
     }
 
-    @Test("undated entry after an inferred entry keeps counting days forward")
-    func undatedEntriesAfterInferredKeepCountingForward() {
-        let segments = [
-            SegmentedEntry(date: "", entry: "A", orderInPage: 1),
-            SegmentedEntry(date: "", entry: "B", orderInPage: 2),
-        ]
-        let entries = TranscriptionService.inferDates(from: segments, pageDate: pageDate)
+    @Test("an entry without a detected date gets nil and needsReview")
+    func undatedEntryGetsNilDate() {
+        let segments = [SegmentedEntry(date: "", entry: "A", orderInPage: 1)]
+        let entries = TranscriptionService.parsedEntries(from: segments)
 
-        #expect(entries[0].date == pageDate)
-        #expect(entries[1].date == utcDate(2026, 1, 2))
-        #expect(entries.map(\.needsReview) == [true, true])
+        #expect(entries[0].date == nil)
+        #expect(entries[0].needsReview)
     }
 
-    @Test("null, empty, and unparseable date strings are treated as undated")
+    @Test("null and unparseable date strings are treated as undated")
     func unparseableDateStringsAreUndated() {
         let segments = [
             SegmentedEntry(date: "null", entry: "A", orderInPage: 1),
@@ -69,55 +50,43 @@ struct TranscriptionServiceTests {
             SegmentedEntry(date: "2026-13-45", entry: "C", orderInPage: 3),
             SegmentedEntry(date: "01/05/2026", entry: "D", orderInPage: 4),
         ]
-        let entries = TranscriptionService.inferDates(from: segments, pageDate: pageDate)
+        let entries = TranscriptionService.parsedEntries(from: segments)
 
-        let allNeedReview = entries.allSatisfy { $0.needsReview }
-        #expect(allNeedReview)
-        #expect(entries[0].date == pageDate)
-        #expect(entries[1].date == utcDate(2026, 1, 2))
-        #expect(entries[2].date == utcDate(2026, 1, 3))
-        #expect(entries[3].date == utcDate(2026, 1, 4))
+        #expect(entries.allSatisfy { $0.date == nil && $0.needsReview })
     }
 
-    @Test("valid explicit date strings parse to UTC midnight with no review flag")
-    func explicitDatesParseCleanly() {
-        let segments = [SegmentedEntry(date: "2026-01-05", entry: "B", orderInPage: 1)]
-        let entries = TranscriptionService.inferDates(from: segments, pageDate: pageDate)
-
-        #expect(entries[0].date == utcDate(2026, 1, 5))
-        #expect(!entries[0].needsReview)
-    }
-
-    @Test("duplicate orderInPage values keep source order instead of reordering entries")
-    func duplicateOrderInPageKeepsSourceOrder() {
+    @Test("entries come back in orderInPage order, ties keep source order")
+    func entriesSortByOrderInPage() {
         let segments = [
-            SegmentedEntry(date: "", entry: "written-later", orderInPage: 2),
-            SegmentedEntry(date: "2026-01-05", entry: "written-earlier", orderInPage: 2),
+            SegmentedEntry(date: "2026-01-05", entry: "written-later", orderInPage: 2),
+            SegmentedEntry(date: "", entry: "written-earlier", orderInPage: 2),
         ]
-        let entries = TranscriptionService.inferDates(from: segments, pageDate: pageDate)
+        let entries = TranscriptionService.parsedEntries(from: segments)
 
         #expect(entries[0].entry == "written-later")
-        #expect(entries[0].date == pageDate)
+        #expect(entries[0].date == utcDate(2026, 1, 5))
         #expect(entries[1].entry == "written-earlier")
-        #expect(entries[1].date == utcDate(2026, 1, 5))
+        #expect(entries[1].date == nil)
+        #expect(entries[1].needsReview)
     }
 
-    @Test("pageDate is the first detected date in page order")
-    func pageDateUsesFirstDetectedDate() {
-        let detected = [
-            ParsedEntry(entry: "A", date: pageDate, orderInPage: 1, needsReview: true),
+    @Test("firstDetectedDate is the first date in page order, skipping undated entries")
+    func firstDetectedDateSkipsUndated() {
+        let entries = [
+            ParsedEntry(entry: "A", date: nil, orderInPage: 1, needsReview: true),
             ParsedEntry(entry: "B", date: utcDate(2026, 1, 5), orderInPage: 2),
+            ParsedEntry(entry: "C", date: nil, orderInPage: 3, needsReview: true),
         ]
 
-        #expect(TranscriptionService.pageDate(from: detected, fallback: pageDate) == utcDate(2026, 1, 5))
+        #expect(TranscriptionService.firstDetectedDate(from: entries) == utcDate(2026, 1, 5))
     }
 
-    @Test("pageDate falls back when no date was detected")
-    func pageDateFallsBackWithoutDetectedDate() {
-        let allInferred = [
-            ParsedEntry(entry: "A", date: pageDate, orderInPage: 1, needsReview: true),
+    @Test("firstDetectedDate is nil when no date was detected")
+    func firstDetectedDateNilWithoutDates() {
+        let entries = [
+            ParsedEntry(entry: "A", date: nil, orderInPage: 1, needsReview: true),
         ]
 
-        #expect(TranscriptionService.pageDate(from: allInferred, fallback: pageDate) == pageDate)
+        #expect(TranscriptionService.firstDetectedDate(from: entries) == nil)
     }
 }

@@ -57,7 +57,12 @@ struct PageView: View {
         HStack(spacing: 12) {
             thumbnail(for: page)
             VStack(alignment: .leading, spacing: 4) {
-                Text(page.firstEntryDate, style: .date)
+                if let date = page.firstEntryDate {
+                    Text(date, style: .date)
+                } else {
+                    Text("No date")
+                        .foregroundStyle(.secondary)
+                }
                 Text(statusText(for: page, isRunning: isRunning))
                     .font(.caption)
                     .foregroundStyle(.secondary)

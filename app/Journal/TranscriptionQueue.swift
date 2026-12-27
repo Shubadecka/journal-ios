@@ -11,10 +11,6 @@ enum JobPhase: Equatable {
 struct TranscriptionJob: Identifiable {
     let id = UUID()
     let imageData: Data
-    // Anchors undated-entry inference; never becomes the page date — that
-    // comes from the first date the segmentation detects. Today for new
-    // jobs, the page's current date for re-runs.
-    let fallbackDate: Date
     // Which engine performs the image → text step; segmentation always
     // stays on Apple Intelligence.
     let method: TranscriptionMethod
@@ -40,9 +36,9 @@ class TranscriptionQueue {
 
     private var drainTask: Task<Void, Never>?
 
-    func enqueue(imageData: Data, fallbackDate: Date, method: TranscriptionMethod, modelContext: ModelContext) {
+    func enqueue(imageData: Data, method: TranscriptionMethod, modelContext: ModelContext) {
         jobs.append(TranscriptionJob(
-            imageData: imageData, fallbackDate: fallbackDate, method: method, phase: .queued))
+            imageData: imageData, method: method, phase: .queued))
         startDrainingIfNeeded(modelContext: modelContext)
     }
 
@@ -52,7 +48,6 @@ class TranscriptionQueue {
     func retranscribe(page: JournalPage, method: TranscriptionMethod, modelContext: ModelContext) {
         jobs.append(TranscriptionJob(
             imageData: page.imageData,
-            fallbackDate: page.firstEntryDate,
             method: method,
             phase: .queued,
             existingPage: page))
@@ -88,7 +83,6 @@ class TranscriptionQueue {
 
         while let index = jobs.firstIndex(where: { $0.phase == .queued }) {
             let id = jobs[index].id
-            let fallbackDate = jobs[index].fallbackDate
             let method = jobs[index].method
 
             // Resolve/create the page BEFORE transcribing so PageView rows
@@ -98,8 +92,7 @@ class TranscriptionQueue {
             if let existing = jobs[index].existingPage {
                 page = existing
             } else {
-                page = JournalPage(
-                    imageData: jobs[index].imageData, firstEntryDate: fallbackDate)
+                page = JournalPage(imageData: jobs[index].imageData)
                 modelContext.insert(page)
                 jobs[index].existingPage = page
             }
@@ -115,8 +108,7 @@ class TranscriptionQueue {
                 let transcription = try await TranscriptionService.transcribePage(image, method: method)
 
                 setPhase(.segmenting, for: id)
-                let entries = try await TranscriptionService.segmentPageTranscription(
-                    transcription, pageDate: fallbackDate)
+                let entries = try await TranscriptionService.segmentPageTranscription(transcription)
 
                 // A successful run replaces this page's text: drop the page's
                 // stale exclusive entries first (entries shared with other
@@ -131,11 +123,12 @@ class TranscriptionQueue {
                 page.transcriptionError = nil
 
                 // The page's date is the first date the segmentation actually
-                // detected, in page order — today never becomes the page date.
-                // A page with no detected date at all keeps the placeholder
-                // until a re-run detects one.
-                page.firstEntryDate = TranscriptionService.pageDate(
-                    from: entries, fallback: fallbackDate)
+                // detected, in page order. When nothing was detected the page
+                // keeps whatever it had — nil for a fresh page, the user's
+                // date on a re-run — so no default date is ever invented.
+                if let detected = TranscriptionService.firstDetectedDate(from: entries) {
+                    page.firstEntryDate = detected
+                }
 
                 // Auto-save to SwiftData. The queue is @MainActor, so
                 // modelContext is safe to use here.

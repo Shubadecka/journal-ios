@@ -26,7 +26,9 @@ struct EntryDetailView: View {
     // Drafts live only in @State — SwiftData's mainContext autosaves, so
     // touching the model before Save would flush uncommitted edits.
     @State private var draftText: String
-    @State private var draftDate: Date
+    // nil while the entry has no date — the picker opens on today as a
+    // display starting point, but nothing is committed until Save.
+    @State private var draftDate: Date?
     @State private var editingDate = false
     @State private var editingText = false
     // Tracks the text editor's keyboard focus so entering edit mode claims
@@ -148,12 +150,24 @@ struct EntryDetailView: View {
                 // in display mode, a compact picker while editing (pencil).
                 Group {
                     if editingDate {
-                        DatePicker("Date", selection: $draftDate, displayedComponents: .date)
+                        // No date yet: the picker needs a value to display, so
+                        // it opens on today — but draftDate stays nil until the
+                        // user actually picks, and only Save commits.
+                        DatePicker("Date", selection: Binding(
+                            get: { draftDate ?? Date() },
+                            set: { draftDate = $0 }),
+                            displayedComponents: .date)
                             .labelsHidden()
                     } else {
                         HStack(spacing: 8) {
-                            Text(entry.date, style: .date)
-                                .font(.headline)
+                            if let date = entry.date {
+                                Text(date, style: .date)
+                                    .font(.headline)
+                            } else {
+                                Text("No date")
+                                    .font(.headline)
+                                    .foregroundStyle(.secondary)
+                            }
                             Button {
                                 editingDate.toggle()
                             } label: {

@@ -9,7 +9,7 @@ import AppKit
 #endif
 
 // Which engine performs the image → text step. Everything downstream —
-// segmentation, date inference, needsReview, persistence — is shared and
+// segmentation, date parsing, needsReview, persistence — is shared and
 // always runs on Apple Intelligence; the method only swaps the OCR step.
 // .dualEngine runs both OCR engines and adds an Apple Intelligence merge
 // pass that compares the two transcripts before segmentation.
@@ -39,9 +39,11 @@ enum TranscriptionMethod: String, CaseIterable, Identifiable {
 
 struct ParsedEntry {
     var entry: String
-    var date: Date
+    // The date the segmentation detected for this entry; nil when the page
+    // shows none. Never inferred or defaulted.
+    var date: Date?
     var orderInPage: Int
-    // True when the date was inferred (raw date was nil) — the queue saves
+    // True when no date was detected (raw date was nil) — the queue saves
     // this as JournalEntry.needsReview so the entry shows the Needs Review
     // badge in the list.
     var needsReview: Bool = false
@@ -243,7 +245,7 @@ enum TranscriptionService {
     }
 
     // Segment a page transcription into entries
-    static func segmentPageTranscription(_ transcription: String, pageDate: Date) async throws -> [ParsedEntry] {
+    static func segmentPageTranscription(_ transcription: String) async throws -> [ParsedEntry] {
         try ensureAppleIntelligence()
         let prompts = try loadPrompts()
         let filledPrompt = prompts.segmentation
@@ -254,7 +256,7 @@ enum TranscriptionService {
             to: filledPrompt,
             generating: SegmentedPage.self)
 
-        return inferDates(from: response.content.entries, pageDate: pageDate)
+        return parsedEntries(from: response.content.entries)
     }
 
     // Date-only UTC formatter for guided-generation date strings.
@@ -275,46 +277,29 @@ enum TranscriptionService {
     }
 
     // The page's date: the first date the segmentation actually detected,
-    // in page order (needsReview marks entries whose date was inferred, not
-    // detected). Falls back when the page has no detected date at all —
-    // new pages get the enqueue fallback, re-runs keep their previous date.
-    static func pageDate(from entries: [ParsedEntry], fallback: Date) -> Date {
-        entries.first(where: { !$0.needsReview })?.date ?? fallback
+    // in page order. Nil when the page has no detected date at all — the
+    // queue then leaves the page's existing date untouched (nil for a fresh
+    // page), so no default date is ever invented.
+    static func firstDetectedDate(from entries: [ParsedEntry]) -> Date? {
+        entries.first(where: { $0.date != nil })?.date
     }
 
-    // Infer dates from the order of entries and the page data
-    static func inferDates(from segments: [SegmentedEntry], pageDate: Date) -> [ParsedEntry] {
-        // Sort by orderInPage, breaking ties by source position — the model
-        // occasionally emits duplicate orderInPage values, and an ambiguous
-        // sort could reorder same-ranked entries and mis-infer dates.
-        let sortedEntries: [SegmentedEntry] = segments.enumerated()
+    // Convert segmentation output into parsed entries: page order (ties keep
+    // source position — the model occasionally emits duplicate orderInPage
+    // values), each entry's date exactly as detected. Nothing is inferred or
+    // defaulted: an entry with no date on the page gets date = nil and
+    // needsReview = true, which the queue saves as the Needs Review flag.
+    static func parsedEntries(from segments: [SegmentedEntry]) -> [ParsedEntry] {
+        return segments.enumerated()
             .sorted { ($0.element.orderInPage, $0.offset) < ($1.element.orderInPage, $1.offset) }
             .map(\.element)
-        var parsedEntries: [ParsedEntry] = []
-        var date: Date
-        for (index, segment) in sortedEntries.enumerated() {
-            // Set the date from the entry if it exists, otherwise infer it from the previous entry or the page date
-            let rawDate = parseDate(segment.date)
-            if let entryDate: Date = rawDate {
-                date = entryDate
-            } else {
-                if index == 0 {
-                    date = pageDate
-                } else {
-                    let previousEntry = parsedEntries[index - 1]
-                    date = previousEntry.date.addingTimeInterval(86400)
-                }
-            }
-            // Add the entry to the parsed entries now that we have unwrapped the date
-            parsedEntries.append(
-                ParsedEntry(
+            .map { segment in
+                let date = parseDate(segment.date)
+                return ParsedEntry(
                     entry: segment.entry,
                     date: date,
                     orderInPage: segment.orderInPage,
-                    needsReview: rawDate == nil
-                    )
-                )
+                    needsReview: date == nil)
             }
-        return parsedEntries
     }
 }

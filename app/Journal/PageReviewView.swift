@@ -197,7 +197,6 @@ struct PageReviewView<Accessory: View>: View {
                         : draft.originalData
                     queue.enqueue(
                         imageData: data,
-                        fallbackDate: Date.now,
                         method: method,
                         modelContext: modelContext)
                 }
