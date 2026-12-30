@@ -19,7 +19,8 @@ struct EntryListView: View {
         // Page drill-in filter (from PageDetailView) composes with search text.
         // Sort matches the @Query's date-reverse ordering.
         let base = if let pageFilter {
-            pageFilter.entries.sorted { $0.date > $1.date }
+            // Undated entries sort last (Date? can't be compared directly).
+            pageFilter.entries.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
         } else {
             entries
         }
