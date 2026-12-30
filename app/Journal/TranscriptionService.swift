@@ -20,6 +20,11 @@ enum TranscriptionMethod: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    // UserDefaults key for the Settings-tab choice; .dualEngine is the
+    // default when nothing has been stored yet.
+    static let storageKey = "transcriptionMethod"
+    static let defaultValue: TranscriptionMethod = .dualEngine
+
     var displayName: String {
         switch self {
         case .appleIntelligence: "Apple Intelligence"

@@ -5,6 +5,13 @@ import FoundationModels
 struct SettingsView: View {
     @Query private var pages: [JournalPage]
     @Query private var entries: [JournalEntry]
+    // The engine applied to every transcription; Settings is the only place
+    // it changes (the per-action chooser is gone).
+    @AppStorage(TranscriptionMethod.storageKey) private var methodRaw = TranscriptionMethod.defaultValue.rawValue
+
+    private var selectedMethod: TranscriptionMethod {
+        TranscriptionMethod(rawValue: methodRaw) ?? TranscriptionMethod.defaultValue
+    }
 
     // Same gate TranscriptionService enforces before every pass.
     private var engineAvailable: Bool {
@@ -19,6 +26,14 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Transcription engine") {
+                Picker("Method", selection: $methodRaw) {
+                    ForEach(TranscriptionMethod.allCases) { method in
+                        Text(method.displayName).tag(method.rawValue)
+                    }
+                }
+                Text(selectedMethod.detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 LabeledContent("Apple Intelligence") {
                     Text(engineAvailable ? "Available" : "Unavailable")
                         .foregroundStyle(engineAvailable ? Color.secondary : Color.red)

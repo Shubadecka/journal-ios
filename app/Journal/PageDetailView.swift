@@ -10,11 +10,17 @@ struct PageDetailView: View {
     @Environment(\.showEntriesForPage) private var showEntriesForPage
     @Environment(\.dismiss) private var dismiss
     @State private var showDelete = false
-    // Engine chooser shown when Re-transcribe is tapped; carries the
-    // destructive-action warning the old confirm alert used to show.
-    @State private var showEnginePicker = false
+    @State private var showRetranscribeWarning = false
     // Tracks whether the page date is being edited in the title slot.
     @State private var editingDate = false
+
+    // The engine chosen in Settings — applied automatically when
+    // Re-transcribe is confirmed; there is no per-action chooser.
+    @AppStorage(TranscriptionMethod.storageKey) private var methodRaw = TranscriptionMethod.defaultValue.rawValue
+
+    private var selectedMethod: TranscriptionMethod {
+        TranscriptionMethod(rawValue: methodRaw) ?? TranscriptionMethod.defaultValue
+    }
 
     // A queued/running job for this page disables Re-transcribe — re-running
     // twice would race the in-flight update.
@@ -48,7 +54,7 @@ struct PageDetailView: View {
                 }
 
                 Button("Re-transcribe") {
-                    showEnginePicker = true
+                    showRetranscribeWarning = true
                 }
                 .disabled(hasQueuedOrActiveJob)
             }
@@ -122,16 +128,14 @@ struct PageDetailView: View {
         } message: {
             Text("This permanently deletes this page and all \(page.entries.count) entries associated with it. This cannot be undone.")
         }
-        .sheet(isPresented: $showEnginePicker) {
-            // The picker replaces the old confirm alert: choosing an engine
-            // is the confirmation. The page stays on screen with its spinner
-            // once the job starts.
-            TranscriptionMethodPicker(
-                title: "Re-transcribe Page?",
-                warning: "All entries for this page will be deleted and recreated in the process.") { method in
-                    showEnginePicker = false
-                    queue.retranscribe(page: page, method: method, modelContext: modelContext)
-                }
+        .alert("Re-transcribe Page?", isPresented: $showRetranscribeWarning) {
+            Button("Cancel", role: .cancel) { }
+                .keyboardShortcut(.defaultAction)
+            Button("Re-transcribe", role: .destructive) {
+                queue.retranscribe(page: page, method: selectedMethod, modelContext: modelContext)
+            }
+        } message: {
+            Text("All entries for this page will be deleted and recreated in the process.")
         }
         #if os(iOS)
         // Inline keeps the compact bar: the large-title mode reserves a big
